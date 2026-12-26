@@ -3964,7 +3964,12 @@ trigger_variables:
       if nspanel_entities | selectattr(None, "search", "sensor.*_device_name") | list | count > 0
       else ("sensor." ~ device_name ~ "_device_name")
     }}
-
+  nextion_display_sensor: >
+    {{
+      nspanel_entities | selectattr(None, "search", "^binary_sensor.*_nextion_display$") | list | last
+      if nspanel_entities | selectattr(None, "search", "^binary_sensor.*_nextion_display$") | list | count > 0
+      else ("^binary_sensor." ~ device_name ~ "_nextion_display")
+    }}
   relay01_entity: >
     {{
       nspanel_entities | selectattr(None, "search", "switch.*_relay_1") | list | last
@@ -4075,13 +4080,6 @@ variables:
       else nspaneltemp
     }}
   embedded_indoor_temperature: '{{ indoor_temperature_sensor == nspaneltemp }}'
-
-  nextion_display_sensor: >
-    {{
-      nspanel_entities | selectattr(None, "search", "sensor.*_nextion_display") | list | last
-      if nspanel_entities | selectattr(None, "search", "sensor.*_nextion_display") | list | count > 0
-      else ("sensor." ~ device_name ~ "_nextion_display")
-    }}
 
   detailed_entity: >
     {{
@@ -4673,6 +4671,14 @@ triggers:
       entity_id: !input right_button_state_entity
       id: right_button_alt_state
 
+    - platform: template
+      id: hardware_buttons_reconnected
+      value_template: >
+        {{ is_state(nextion_display_sensor, 'on')
+           and has_value(device_name_sensor) }}
+      for:
+        seconds: 1
+
   ##### Trigger - Page QRcode - State change
     #### QR Code changed ###
     - platform: state
@@ -4877,7 +4883,7 @@ condition:
   - >  # Trigger is coming from panel's event or Nextion display must be connected
     {{
       trigger.id in ["automation_reloaded", "ha_started", "nspanel_event"] or
-      (states(nextion_display_sensor) | default(false) and has_value(device_name_sensor))
+      (is_state(nextion_display_sensor, 'on') and has_value(device_name_sensor))
     }}
   - >  # Update page Home only when visible or home_page_background_update is enabled
     {{
@@ -12488,6 +12494,10 @@ action:
                   ) in enum.states.on
                 }}
           - *delay_default
+          - condition: template
+            value_template: >
+              {{ is_state(nextion_display_sensor, 'on')
+              and has_value(device_name_sensor) }}
           - action: 'esphome.{{ nspanel_name }}_component_val'
             data:
               page: mem
@@ -12506,6 +12516,10 @@ action:
           - if: '{{ button_state_new != button_state }}'
             then:
               - *delay_default
+              - condition: template
+                value_template: >
+                  {{ is_state(nextion_display_sensor, 'on')
+                  and has_value(device_name_sensor) }}
               - action: 'esphome.{{ nspanel_name }}_component_val'
                 data:
                   page: mem
@@ -12517,6 +12531,41 @@ action:
                     }}
                   val: '{{ 1 if button_state_new else 0 }}'
                 continue_on_error: true
+
+      - alias: Hardware buttons - Reconnected
+        conditions:
+          - condition: trigger
+            id: hardware_buttons_reconnected
+        sequence:
+          - *variables_hardware
+          - repeat:
+              for_each:
+                - left
+                - right
+              sequence:
+                - *delay_default
+                - condition: template
+                  value_template: >
+                    {{ is_state(nextion_display_sensor, 'on')
+                       and has_value(device_name_sensor) }}
+                - action: 'esphome.{{ nspanel_name }}_component_val'
+                  data:
+                    page: mem
+                    id: '{{ "hw_bt_" ~ repeat.item }}'
+                    val: >
+                      {% set button = hardware.buttons[repeat.item] %}
+                      {% set entity_state =
+                        states(button.state_entity)
+                        if button.state_entity_is_valid
+                        else (
+                          states(button.entity)
+                          if button.entity_is_valid
+                          else "unavailable"
+                        )
+                      %}
+                      {{ 1 if entity_state in enum.states.on else 0 }}
+                  continue_on_error: true
+
 
       ##### OUTDOOR TEMP - entity #####
       - alias: Outdoor temp - Entity
